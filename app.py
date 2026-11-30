@@ -13,7 +13,7 @@ import secrets
 import requests
 import urllib3
 from datetime import datetime
-from flask import Flask, render_template, jsonify, request, session
+from flask import Flask, Response, render_template, jsonify, request, session
 from soap_service import SeniorSoapService, SoapSettings
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -373,6 +373,22 @@ def fx_detalhe():
 
 
 # ── Auth ───────────────────────────────────────────────────
+
+
+@app.route("/api/fluxo/excel", methods=["POST"])
+def fx_excel():
+    """Recebe as linhas montadas na tela e devolve um .xlsx."""
+    if not session.get("soap_user"):
+        return jsonify({"error": "Não autenticado."}), 401
+    import xlsx_export
+    try:
+        nome, conteudo = xlsx_export.gerar(request.get_json(silent=True))
+    except xlsx_export.ErroExport as e:
+        return jsonify({"error": str(e)}), 400
+    return Response(conteudo, headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+                    mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @app.route("/api/login", methods=["POST"])
 def login():
     """

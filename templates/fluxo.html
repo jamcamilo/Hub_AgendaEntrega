@@ -176,7 +176,7 @@
         <h2><span id="fx-title">Fluxo de caixa</span><span class="fx-badge" id="fx-badge">Realizado</span></h2>
         <button class="fx-btn" onclick="expandAll(true)"><span class="material-icons">unfold_more</span>Expandir</button>
         <button class="fx-btn" onclick="expandAll(false)"><span class="material-icons">unfold_less</span>Recolher</button>
-        <button class="fx-btn" onclick="exportCsv()"><span class="material-icons">download</span>CSV</button>
+        <button class="fx-btn" onclick="exportExcel(this)"><span class="material-icons">table_view</span>Excel</button>
       </div>
       <div class="fx-scroll" id="fx-scroll"><div class="fx-empty"><span class="material-icons">account_tree</span>Selecione a empresa e clique em Atualizar.</div></div>
       <div class="fx-note" id="fx-note" style="display:none"></div>
@@ -188,7 +188,7 @@
 <div class="md-back" id="md" onclick="if(event.target===this)closeMd()">
   <div class="md">
     <div class="md-hd"><div><h3 id="md-title">Detalhe</h3><p id="md-sub"></p></div><button class="x" onclick="closeMd()"><span class="material-icons">close</span></button></div>
-    <div class="md-tools"><input id="md-busca" placeholder="Filtrar por parceiro, título, histórico..." oninput="renderDocs()"/><button class="fx-btn" onclick="exportDocs()"><span class="material-icons">download</span>CSV</button></div>
+    <div class="md-tools"><input id="md-busca" placeholder="Filtrar por parceiro, título, histórico..." oninput="renderDocs()"/><button class="fx-btn" onclick="exportDocs(this)"><span class="material-icons">table_view</span>Excel</button></div>
     <div class="md-body" id="md-body"></div>
     <div class="md-ft"><span id="md-ret"></span><span>Total <b id="md-tot">—</b></span></div>
   </div>
@@ -488,26 +488,44 @@ function renderDocs(){
 }
 
 // ── Exportacao ──
-function baixar(nome,linhas){
-  const txt='﻿'+linhas.map(l=>l.map(v=>{const s=String(v==null?'':v);return /[;"\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}).join(';')).join('\r\n');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv;charset=utf-8'}));a.download=nome;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+// a planilha (.xlsx) e gerada no servidor (/api/fluxo/excel) a partir das linhas montadas aqui
+async function baixarExcel(dados,btn){
+  if(btn){btn.disabled=true;}
+  try{
+    const r=await fetch('/api/fluxo/excel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(dados)});
+    if(!r.ok){let d={};try{d=await r.json();}catch(e){}throw new Error(d.error||('Falha ao gerar o Excel (HTTP '+r.status+').'));}
+    const blob=await r.blob();
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=dados.nome;document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }catch(e){showToast(e.message,'error');}
+  finally{if(btn){btn.disabled=false;}}
 }
-const num=v=>(Math.round(v*100)/100).toFixed(2).replace('.',',');
-function exportCsv(){
+const r2=v=>Math.round((v||0)*100)/100;
+function exportExcel(btn){
   if(!modelo){showToast('Nada para exportar.','error');return;}
-  const M=modelo,L=[['Classificação','Conta','Descrição','Nível',...M.cols.map(c=>c.lbl),'Total']];
-  const rec=(id,nv)=>{const n=M.nos[id];if(opts.zer&&zerado(n))return;L.push([n.claFin,n.ctaFin,n.desCta,nv,...n.v.map(num),num(total(n.v))]);(M.filhos[id]||[]).forEach(f=>rec(f,nv+1));};
+  const M=modelo,nomeVis=visao==='R'?'realizado':'projetado';
+  const cols=[{t:'Classificação',w:14},{t:'Conta',tipo:'int',w:9},{t:'Descrição',w:46},
+    ...M.cols.map(c=>({t:c.lbl,tipo:'num',w:15})),{t:'Total',tipo:'num',w:17}];
+  const L=[];
+  const rec=(id,nv)=>{const n=M.nos[id];if(opts.zer&&zerado(n))return;
+    L.push({v:[n.claFin,n.ctaFin||null,n.desCta,...n.v.map(r2),r2(total(n.v))],nivel:nv-1,negrito:n.anaSin==='S'});
+    (M.filhos[id]||[]).forEach(f=>rec(f,nv+1));};
   (M.filhos[0]||[]).forEach(id=>rec(id,1));
-  if(!zerado(M.semCla))L.push(['',0,M.semCla.desCta,1,...M.semCla.v.map(num),num(total(M.semCla.v))]);
-  L.push(['','','Entradas','',...M.ent.map(num),num(total(M.ent))]);
-  L.push(['','','Saídas','',...M.sai.map(num),num(total(M.sai))]);
-  L.push(['','','Resultado do período','',...M.ent.map((v,i)=>num(v+M.sai[i])),num(total(M.ent)+total(M.sai))]);
-  baixar(`fluxo_${visao==='R'?'realizado':'projetado'}_${ultimo.ini}_${ultimo.fim}.csv`,L);
+  if(!zerado(M.semCla))L.push({v:['',null,M.semCla.desCta,...M.semCla.v.map(r2),r2(total(M.semCla.v))]});
+  L.push({v:['','','Entradas',...M.ent.map(r2),r2(total(M.ent))],total:true});
+  L.push({v:['','','Saídas',...M.sai.map(r2),r2(total(M.sai))],total:true});
+  L.push({v:['','','Resultado do período',...M.ent.map((v,i)=>r2(v+M.sai[i])),r2(total(M.ent)+total(M.sai))],total:true});
+  baixarExcel({nome:`fluxo_${nomeVis}_${ultimo.ini}_${ultimo.fim}.xlsx`,aba:'Fluxo '+nomeVis,recuo:2,
+    titulo:`Fluxo de Caixa ${nomeVis} - ${br(ultimo.ini)} a ${br(ultimo.fim)}`,colunas:cols,linhas:L},btn);
 }
-function exportDocs(){
+function exportDocs(btn){
   const l=docsFiltrados();if(!l.length)return;
-  baixar(`detalhe_${docCtx.cta}_${docCtx.ini}_${docCtx.fim}.csv`,[['Data','Origem','Tipo','Filial','Título','Tipo título','Parceiro','Nome','Conta','Seq.','Transação','Histórico','Valor'],
-    ...l.map(x=>[br(x.data),x.origem,x.tipLan,x.codFil,x.numTit,x.codTpt,x.codPar,x.nomPar,x.numCco,x.seqBco,x.codTns,x.hisDoc,num(x.valor)])]);
+  const cols=[{t:'Data',tipo:'data',w:11},{t:'Origem',w:8},{t:'Tipo',w:6},{t:'Filial',tipo:'int',w:7},{t:'Título',w:14},
+    {t:'Tipo título',w:10},{t:'Parceiro',tipo:'int',w:10},{t:'Nome',w:34},{t:'Conta',w:12},{t:'Seq.',w:7},
+    {t:'Transação',w:10},{t:'Histórico',w:44},{t:'Valor',tipo:'num',w:15}];
+  baixarExcel({nome:`detalhe_${docCtx.cta}_${docCtx.ini}_${docCtx.fim}.xlsx`,aba:'Detalhe',
+    titulo:`${docCtx.nome} - ${br(docCtx.ini)} a ${br(docCtx.fim)}`,colunas:cols,
+    linhas:l.map(x=>({v:[x.data,x.origem,x.tipLan,x.codFil,x.numTit,x.codTpt,x.codPar,x.nomPar,x.numCco,x.seqBco,x.codTns,x.hisDoc,r2(x.valor)]}))},btn);
 }
 
 // ── Drawer e helpers ──
