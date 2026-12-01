@@ -1,0 +1,58 @@
+HUB SENIOR - FLUXO DE CAIXA (versao local)
+==========================================
+
+Aplicacao web que roda em um servidor Windows da empresa e acessa os web services
+do ERP Senior pela rede interna. Nao usa banco de dados. Os usuarios entram com o
+mesmo usuario e senha do Senior.
+
+REQUISITOS
+- Windows Server 2016 ou superior (ou Windows 10/11), 64 bits.
+- O servidor precisa alcancar o endereco dos web services do Senior.
+- Uma porta livre (padrao 18080) liberada no firewall para os usuarios da rede.
+- Os web services do Fluxo de Caixa (FluxoPlano, FluxoValores, FluxoDetalhe) publicados no Senior.
+
+INSTALACAO
+1. Copie a pasta HubFluxo para o servidor, por exemplo C:\HubFluxo.
+2. Edite o config.ini:
+     [senior]   endereco = endereco dos web services do Senior, terminando em /g5-senior-services/
+     [servidor] porta    = porta de acesso (padrao 18080)
+3. Teste: execute testar_console.bat e abra http://localhost:18080 no navegador do servidor.
+   Entre com um usuario do Senior. Feche a janela para parar.
+4. Instale o servico: botao direito em instalar_servico.bat > Executar como administrador.
+   O servico "HUB Senior - Fluxo de Caixa" inicia junto com o Windows.
+5. Libere a porta no firewall (PowerShell como administrador):
+     New-NetFirewallRule -DisplayName "HubFluxo" -Direction Inbound -Protocol TCP -LocalPort 18080 -Action Allow
+6. Os usuarios acessam: http://NOME-OU-IP-DO-SERVIDOR:18080
+
+LIBERAR OU BLOQUEAR RECURSOS
+- No config.ini, secao [recursos]: sim = liberado, nao = desativado.
+     fluxo      Fluxo por Plano Financeiro
+     cashflow   Fluxo de Caixa (calendario)
+     vendas     Dashboard Vendas
+     agenda     Agenda Interna
+     fornecedor Portal do Fornecedor
+- Recurso desativado aparece na tela inicial em cinza, com "Nao disponivel", e nao abre.
+- Sem a secao [recursos], todos ficam liberados.
+- Depois de alterar, reinicie o servico (reiniciar_servico.bat).
+
+ALTERAR CONFIGURACAO
+- Edite o config.ini e execute reiniciar_servico.bat como administrador.
+
+ATUALIZAR VERSAO
+1. Execute remover_servico.bat como administrador.
+2. Substitua HubFluxo.exe e a pasta _internal pelos novos (mantenha config.ini e chave_sessao.txt).
+3. Execute instalar_servico.bat como administrador.
+
+DESINSTALAR
+- Execute remover_servico.bat como administrador e apague a pasta.
+
+ARQUIVOS
+- config.ini         configuracao (endereco do Senior, porta)
+- chave_sessao.txt   criado no primeiro uso; assina o login dos usuarios. Nao compartilhe.
+- hubfluxo.log       registro de inicio e erros do servico
+
+OBSERVACOES
+- O acesso e por HTTP na rede interna. Para HTTPS, publique por um proxy (IIS com ARR,
+  por exemplo) com o certificado da empresa.
+- Se o antivirus bloquear o HubFluxo.exe, libere a pasta do HUB nas excecoes.
+- O certificado SSL do Senior nao e validado (aceita certificado interno/auto-assinado).

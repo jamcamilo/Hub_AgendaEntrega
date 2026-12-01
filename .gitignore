@@ -8,3 +8,5 @@ venv/
 dist/
 build/
 .DS_Store
+local/dist/
+local/build/

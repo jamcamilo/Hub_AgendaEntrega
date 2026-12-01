@@ -68,6 +68,14 @@
   .landing__card-info p { font-family: var(--font); font-size: 13px; color: var(--text-secondary); margin: 0; line-height: 1.4; }
   .landing__card .arrow { margin-left: auto; color: var(--gray-300); font-size: 22px; transition: color .15s; }
   .landing__card:hover .arrow { color: var(--primary-500); }
+  .landing__card--off { cursor: not-allowed; background: var(--gray-050, #f8fafc); box-shadow: none; }
+  .landing__card--off:hover { border-color: var(--gray-100); box-shadow: none; transform: none; }
+  .landing__card--off .landing__card-icon { filter: grayscale(1); opacity: .45; }
+  .landing__card--off .landing__card-info h3, .landing__card--off .landing__card-info p { color: var(--gray-400, #94a3b8); }
+  .landing__card--off .arrow, .landing__card--off:hover .arrow { color: var(--gray-300); font-size: 18px; }
+  .landing__badge { display: inline-block; vertical-align: middle; margin-left: 6px; font-size: 10px; font-weight: 700;
+    letter-spacing: .3px; text-transform: uppercase; padding: 2px 7px; border-radius: 999px;
+    background: var(--gray-100, #eef2f6); color: var(--gray-500, #64748b); }
 
   @media (max-width: 860px) {
     .landing { grid-template-columns: 1fr; }
@@ -102,61 +110,32 @@
       <h1 class="landing__title">Selecione o acesso</h1>
       <p class="landing__sub">Escolha como deseja acessar o sistema.</p>
 
+      {% set cards = [
+        ("agenda", "/agenda", "agenda", "calendar_month", "Agenda Interna", "Calendário de OCs, distribuição de itens, gestão de docas e retorno ao ERP"),
+        ("fornecedor", "/fornecedor", "forn", "storefront", "Portal do Fornecedor", "Consulte suas ordens de compra e agende data, horário e veículo de entrega"),
+        ("vendas", "/vendas", "vendas", "trending_up", "Dashboard Vendas", "Acompanhe pedidos de venda, faturamento e métricas comerciais em tempo real"),
+        ("cashflow", "/cashflow", "cash", "account_balance", "Fluxo de Caixa", "Calendário financeiro com saldos, recebimentos, pagamentos e projeção acumulada"),
+        ("fluxo", "/fluxo", "plano", "account_tree", "Fluxo por Plano Financeiro", "Realizado e projetado por conta do plano financeiro, com detalhe dos títulos e movimentos"),
+      ] %}
       <div class="landing__cards">
-        <a href="/agenda" class="landing__card">
-          <div class="landing__card-icon landing__card-icon--agenda">
-            <span class="material-icons">calendar_month</span>
-          </div>
-          <div class="landing__card-info">
-            <h3>Agenda Interna</h3>
-            <p>Calendário de OCs, distribuição de itens, gestão de docas e retorno ao ERP</p>
-          </div>
+        {% for vez in [1, 2] %}{# liberados primeiro, desativados depois #}
+        {% for chave, rota, cor, icone, nome, desc in cards %}
+        {% set liberado = ativos is not defined or chave in ativos %}
+        {% if (vez == 1) != liberado %}{% elif liberado %}
+        <a href="{{ rota }}" class="landing__card">
+          <div class="landing__card-icon landing__card-icon--{{ cor }}"><span class="material-icons">{{ icone }}</span></div>
+          <div class="landing__card-info"><h3>{{ nome }}</h3><p>{{ desc }}</p></div>
           <span class="material-icons arrow">chevron_right</span>
         </a>
-
-        <a href="/fornecedor" class="landing__card">
-          <div class="landing__card-icon landing__card-icon--forn">
-            <span class="material-icons">storefront</span>
-          </div>
-          <div class="landing__card-info">
-            <h3>Portal do Fornecedor</h3>
-            <p>Consulte suas ordens de compra e agende data, horário e veículo de entrega</p>
-          </div>
-          <span class="material-icons arrow">chevron_right</span>
-        </a>
-
-        <a href="/vendas" class="landing__card">
-          <div class="landing__card-icon landing__card-icon--vendas">
-            <span class="material-icons">trending_up</span>
-          </div>
-          <div class="landing__card-info">
-            <h3>Dashboard Vendas</h3>
-            <p>Acompanhe pedidos de venda, faturamento e métricas comerciais em tempo real</p>
-          </div>
-          <span class="material-icons arrow">chevron_right</span>
-        </a>
-
-        <a href="/cashflow" class="landing__card">
-          <div class="landing__card-icon landing__card-icon--cash">
-            <span class="material-icons">account_balance</span>
-          </div>
-          <div class="landing__card-info">
-            <h3>Fluxo de Caixa</h3>
-            <p>Calendário financeiro com saldos, recebimentos, pagamentos e projeção acumulada</p>
-          </div>
-          <span class="material-icons arrow">chevron_right</span>
-        </a>
-
-        <a href="/fluxo" class="landing__card">
-          <div class="landing__card-icon landing__card-icon--plano">
-            <span class="material-icons">account_tree</span>
-          </div>
-          <div class="landing__card-info">
-            <h3>Fluxo por Plano Financeiro</h3>
-            <p>Realizado e projetado por conta do plano financeiro, com detalhe dos títulos e movimentos</p>
-          </div>
-          <span class="material-icons arrow">chevron_right</span>
-        </a>
+        {% else %}
+        <div class="landing__card landing__card--off" aria-disabled="true" title="Recurso não disponível nesta instalação">
+          <div class="landing__card-icon landing__card-icon--{{ cor }}"><span class="material-icons">{{ icone }}</span></div>
+          <div class="landing__card-info"><h3>{{ nome }} <span class="landing__badge">Não disponível</span></h3><p>{{ desc }}</p></div>
+          <span class="material-icons arrow">lock</span>
+        </div>
+        {% endif %}
+        {% endfor %}
+        {% endfor %}
       </div>
     </div>
   </div>

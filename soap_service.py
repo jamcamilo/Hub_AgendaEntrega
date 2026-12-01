@@ -161,7 +161,10 @@ class SeniorSoapService:
                     self.debug.last_error = f"Aviso Senior: {m.group(1).strip()}"
                     print(f"  [SOAP] Aviso erroExecucao (não bloqueante): {m.group(1).strip()[:200]}")
             except:
-                pass
+                m = None
+            # Credencial recusada pelo Senior nao e aviso: bloqueia (senao o login aceita qualquer usuario)
+            if m and re.search(r"credencia|senha|desabilitad|expirad", m.group(1), re.I):
+                raise Exception(m.group(1).strip())
 
             return resp.text
 

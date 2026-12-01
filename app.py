@@ -13,7 +13,7 @@ import secrets
 import requests
 import urllib3
 from datetime import datetime
-from flask import Flask, Response, render_template, jsonify, request, session
+from flask import Flask, Response, redirect, render_template, jsonify, request, session
 from soap_service import SeniorSoapService, SoapSettings
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -28,7 +28,9 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME = 28800,  # 8 horas
 )
 
-SOAP_ENDPOINT = "https://ocweb08s1p.seniorcloud.com.br:30991/g5-senior-services/sapiens_SyncSuply"
+# Endereco dos web services do Senior (pode ser trocado por variavel de ambiente / config.ini da versao local)
+SENIOR_BASE_URL = os.environ.get("SENIOR_BASE_URL", "https://ocweb08s1p.seniorcloud.com.br:30991/g5-senior-services/").rstrip("/") + "/"
+SOAP_ENDPOINT = SENIOR_BASE_URL + "sapiens_SyncSuply"
 
 # Credenciais de serviço para o portal do fornecedor
 # Configure aqui ou via variáveis de ambiente
@@ -52,10 +54,43 @@ def get_soap() -> SeniorSoapService:
     return _last_soap
 
 
+# ── Recursos liberados ─────────────────────────────────────
+# HUB_RECURSOS = lista separada por virgula (ex.: "fluxo,cashflow"). Sem a variavel, tudo liberado.
+# Recurso desligado: o card aparece desativado na tela inicial e as rotas dele sao recusadas.
+RECURSOS = {
+    "agenda":     ["/agenda", "/api/orders"],
+    "fornecedor": ["/fornecedor", "/api/fornecedor"],
+    "vendas":     ["/vendas", "/api/vendas"],
+    "cashflow":   ["/cashflow", "/api/cashflow"],
+    "fluxo":      ["/fluxo", "/api/fluxo"],
+}
+_rec_env = os.environ.get("HUB_RECURSOS")
+RECURSOS_ATIVOS = (set(RECURSOS) if _rec_env is None
+                   else {r.strip().lower() for r in _rec_env.split(",") if r.strip().lower() in RECURSOS})
+
+
+def _recurso_da_rota(path):
+    if path.startswith("/api/cashflow/saldos") and "fluxo" in RECURSOS_ATIVOS:
+        return None                          # a tela do Fluxo usa a lista de empresas/filiais
+    for rec, prefixos in RECURSOS.items():
+        if any(path == p or path.startswith(p + "/") for p in prefixos):
+            return rec
+    return None
+
+
+@app.before_request
+def _bloquear_recurso():
+    rec = _recurso_da_rota(request.path)
+    if rec and rec not in RECURSOS_ATIVOS:
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Recurso não disponível nesta instalação."}), 403
+        return redirect("/")
+
+
 # ── Páginas ────────────────────────────────────────────────
 @app.route("/")
 def landing():
-    return render_template("landing.html")
+    return render_template("landing.html", ativos=RECURSOS_ATIVOS)
 
 @app.route("/agenda")
 def agenda():
@@ -76,8 +111,8 @@ def cashflow():
 
 # ── CashFlow API ──────────────────────────────────────
 CF_ENDPOINTS = {
-    "cashflow": "https://ocweb08s1p.seniorcloud.com.br:30991/g5-senior-services/sapiens_SyncFinancing",
-    "saldos":   "https://ocweb08s1p.seniorcloud.com.br:30991/g5-senior-services/sapiens_Synccom.Senior.g5.co.mfi.tes.contas",
+    "cashflow": SENIOR_BASE_URL + "sapiens_SyncFinancing",
+    "saldos":   SENIOR_BASE_URL + "sapiens_Synccom.Senior.g5.co.mfi.tes.contas",
 }
 
 def cf_soap_call(endpoint, envelope):
@@ -389,6 +424,61 @@ def fx_excel():
                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+# Chamada leve usada para validar o login, por recurso: (servico, porta, parametros).
+# Usa o servico do primeiro recurso liberado, porque cada cliente publica servicos diferentes.
+SONDAS_LOGIN = [
+    ("fluxo",      "sapiens_SyncFinancing", "FluxoPlano", "<codEmp>0</codEmp>"),
+    ("cashflow",   "sapiens_SyncFinancing", "RequestVlr", "<datIni>01/01/2000</datIni><datFim>01/01/2000</datFim>"),
+    ("vendas",     "sapiens_SyncSales",     "Sales",      "<DAT_INI>01/01/2000</DAT_INI><DAT_FIM>01/01/2000</DAT_FIM>"),
+    ("agenda",     "sapiens_SyncSuply",     "ListarOrdensResponse",
+     "<cgcCpf>0</cgcCpf><datIni>01/01/2000</datIni><datFim>01/01/2000</datFim>"),
+]
+# Senha/usuario recusados: para na hora. Outras recusas (sem permissao no servico, servico inexistente)
+# so impedem aquela sonda; tenta a do proximo recurso liberado.
+PALAVRAS_CREDENCIAL = ("senha", "password", "autentica", "credencia", "desabilitad", "expirad", "unauthorized")
+
+
+def _sonda_login(user, pwd, servico, porta, params):
+    """Uma chamada de teste. Devolve ("ok"|"credencial"|"falha", detalhe)."""
+    import re as _re
+    from xml.sax.saxutils import escape as _x
+    env = (f'<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
+           f'xmlns:ser="http://services.senior.com.br"><soapenv:Header/><soapenv:Body><ser:{porta}>'
+           f"<user>{_x(user)}</user><password>{_x(pwd)}</password><encryption>0</encryption>"
+           f"<parameters>{params}</parameters></ser:{porta}></soapenv:Body></soapenv:Envelope>")
+    try:
+        r = requests.post(SENIOR_BASE_URL + servico, data=env.encode("utf-8"), verify=False, timeout=30,
+                          headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '""'})
+    except requests.Timeout:
+        return "falha", "o Senior não respondeu a tempo"
+    except Exception as ex:
+        return "falha", f"não foi possível conectar ao Senior: {ex}"
+    txt = r.text or ""
+    m = (_re.search(r"<faultstring[^>]*>(.*?)</faultstring>", txt, _re.S | _re.I)
+         or _re.search(r"<erroExecucao[^/>]*>([^<]+)</erroExecucao>", txt, _re.S | _re.I))
+    msg = (m.group(1).strip() if m else "")
+    if msg and any(p in msg.lower() for p in PALAVRAS_CREDENCIAL):
+        return "credencial", msg
+    if (r.status_code >= 400 or "Response>" not in txt
+            or _re.search(r"permiss|acesso negado|modo de execu", msg, _re.I)):
+        return "falha", f"{servico}/{porta}: {(msg or 'HTTP ' + str(r.status_code))[:150]}"
+    return "ok", ""          # respondeu pelo servico (mesmo com erro de dados): credencial aceita
+
+
+def _validar_login(user, pwd):
+    """Devolve (ok, mensagem, http_status). So aceita quando um servico do Senior confirmou a credencial."""
+    sondas = [s for s in SONDAS_LOGIN if s[0] in RECURSOS_ATIVOS] or SONDAS_LOGIN[-1:]
+    falhas = []
+    for _, servico, porta, params in sondas:
+        res, det = _sonda_login(user, pwd, servico, porta, params)
+        if res == "ok":
+            return True, "", 200
+        if res == "credencial":
+            return False, "Usuário ou senha inválidos.", 401
+        falhas.append(det)
+    return False, "Não foi possível validar o login no Senior (" + "; ".join(falhas) + ").", 503
+
+
 @app.route("/api/login", methods=["POST"])
 def login():
     """
@@ -401,27 +491,11 @@ def login():
     if not user or not pwd:
         return jsonify({"ok": False, "error": "Usuário e senha são obrigatórios."}), 400
 
-    # Testa a conexão ANTES de armazenar na sessão
-    test_soap = SeniorSoapService(SoapSettings(
-        endpoint   = SOAP_ENDPOINT,
-        user       = user,
-        password   = pwd,
-        encryption = 0,
-    ))
-    try:
-        test_soap.listar_ordens(dat_ini="01/01/2000", dat_fim="01/01/2000")
-    except Exception as e:
-        err = str(e).lower()
-        print(f"  [LOGIN] Exceção para user={user}: {str(e)[:200]}")
-        # Erros de dados (sem registros, range vazio) = login ok
-        auth_keywords = ['senha', 'password', 'autenticação', 'autenticacao',
-                         'permissão', 'permissao', 'acesso negado', 'unauthorized',
-                         'usuário', 'usuario', 'credencial', 'login', '401']
-        is_auth_error = any(kw in err for kw in auth_keywords)
-        if is_auth_error:
-            return jsonify({"ok": False, "error": "Usuário ou senha inválidos."}), 401
-        # Outros erros (sem dados, timeout) = login ok, credenciais válidas
-        print(f"  [LOGIN] Erro não-auth, login aceito: {str(e)[:100]}")
+    # Valida no Senior ANTES de gravar na sessao. So aceita quando o Senior respondeu de fato.
+    ok, erro, status = _validar_login(user, pwd)
+    if not ok:
+        print(f"  [LOGIN] Recusado user={user}: {erro[:200]}")
+        return jsonify({"ok": False, "error": erro}), status
 
     # Armazena na sessão após validação
     session.permanent = True
@@ -612,7 +686,7 @@ def agendar_entrega():
 
 
 # ── Sales Dashboard API ────────────────────────────────
-SALES_ENDPOINT = "https://ocweb08s1p.seniorcloud.com.br:30991/g5-senior-services/sapiens_SyncSales"
+SALES_ENDPOINT = SENIOR_BASE_URL + "sapiens_SyncSales"
 
 @app.route("/api/vendas", methods=["GET"])
 def get_vendas():
